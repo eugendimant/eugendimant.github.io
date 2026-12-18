@@ -1,0 +1,58 @@
+# Keeps the Research DNA map in step with the paper list.
+# Whenever index.html (where the papers live) or the map's settings change on main, this rebuilds
+# research-map.js and commits it, so new or edited papers show up on the map without a manual step.
+name: Rebuild research map
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - tools/research-map/**
+      - .github/workflows/research-map.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: research-map
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml
+      - name: Rebuild the map from index.html
+        run: node tools/research-map/update.mjs
+      - name: Commit the map if it changed
+        id: commit
+        env:
+          GENERATED: research-map.js tools/research-map/papers.yaml tools/research-map/themes.yaml
+        run: |
+          if git diff --quiet -- $GENERATED; then
+            echo "The map is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add $GENERATED
+          git commit -m "Rebuild research map from the paper list"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+      # A push made by this workflow may not start the Pages build on its own, so ask for one.
+      - name: Publish the new map
+        if: steps.commit.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/pages/builds" || echo "Pages build request failed; the next push will publish the map."

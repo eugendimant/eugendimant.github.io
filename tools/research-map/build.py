@@ -27,6 +27,9 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+# the template's version; a new one also gets an entry in CHANGELOG.md and a git tag (v1.0.0)
+VERSION = "1.0.0"
+
 try:
     import yaml
 except ImportError:
@@ -731,6 +734,7 @@ def build(papers_path, themes_path, out_dir):
     js = (HERE / "src" / "map.js").read_text(encoding="utf-8")
     js = js.replace("/*DATA*/null", json.dumps(data, ensure_ascii=True, separators=(",", ":")), 1)
     js = js.replace('/*CSS*/""', json.dumps(css, ensure_ascii=True), 1)
+    js = "// research-map " + VERSION + ", https://github.com/xuyiqing/research-map\n" + js
     (out / "research-map.js").write_text(js, encoding="utf-8")
     page = (HERE / "src" / "page.html").read_text(encoding="utf-8")
     esc = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -815,6 +819,7 @@ def main():
     ap.add_argument("--papers", default=str(HERE / "papers.yaml"))
     ap.add_argument("--themes", default=str(HERE / "themes.yaml"))
     ap.add_argument("--out", default=str(HERE / "site"))
+    ap.add_argument("--version", action="version", version="research-map " + VERSION)
     ap.add_argument("--demo", action="store_true", help="the template's own demo page: the example papers in each "
                     "look, one tab each (ignores --papers and --themes)")
     args = ap.parse_args()
