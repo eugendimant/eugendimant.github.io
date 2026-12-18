@@ -43,6 +43,32 @@
     var lastTouch = 0, touchy = navigator.maxTouchPoints > 0;
     document.addEventListener("touchstart", function () { lastTouch = Date.now(); }, { passive: true, capture: true });
     var fromTouch = function () { return Date.now() - lastTouch < 900; };
+    // a finger held still for a moment, then slid: the page does not scroll, and the slide drives
+    // start/move/end. A finger that moves first scrolls the page as usual.
+    var hold = function (elm, ok, start, move, end) {
+      elm.addEventListener("touchstart", function (e) {
+        if (e.touches.length !== 1 || !ok(e)) return;
+        var last = e.touches[0], x0 = last.clientX, y0 = last.clientY, on = false;
+        var timer = setTimeout(function () { on = true; start(last); }, 250);
+        var tm = function (m) {
+          last = m.touches[0];
+          if (on) { m.preventDefault(); move(last); }
+          else if (Math.abs(last.clientX - x0) + Math.abs(last.clientY - y0) > 10) stop();
+        };
+        var stop = function () {
+          clearTimeout(timer);
+          elm.removeEventListener("touchmove", tm); window.removeEventListener("touchend", stop); window.removeEventListener("touchcancel", stop);
+          if (!on) return;
+          on = false; end();
+          // the tap a browser may send when the finger lifts must not open or close a card
+          var eat = function (c) { c.stopPropagation(); c.preventDefault(); };
+          window.addEventListener("click", eat, true);
+          setTimeout(function () { window.removeEventListener("click", eat, true); }, 500);
+        };
+        elm.addEventListener("touchmove", tm, { passive: false });
+        window.addEventListener("touchend", stop); window.addEventListener("touchcancel", stop);
+      }, { passive: true });
+    };
     document.addEventListener("keydown", function (e) { if (e.key === "Escape" && cur.esc) cur.esc(); });
     document.addEventListener("click", function (e) { if (cur.outside && !box.contains(e.target)) cur.outside(); });
 
@@ -139,7 +165,7 @@
       // a click on a bubble or a theme name shows only that theme; a second click shows all again
       var themeOn = null, held = null;  // held: a paper whose card is open in the other pane
       var setTheme = function (k) {
-        if (pinned !== null) { pinned = null; pop.hidden = true; }
+        if (pinned !== null) { pinned = null; pop.hidden = true; moved = null; }
         held = null;
         themeOn = k;
         svg.classList.toggle("rmap-dim", k !== null);
@@ -152,8 +178,9 @@
         setTheme(to);
         others(function (q) { q.peerTheme(to); });
       };
+      var haloEl = [];
       (L.halos || []).forEach(function (h, k) {
-        var c = el("circle", { class: "rmap-halo", cx: h.x, cy: h.y, r: h.r, style: "fill:" + T[k].color + ";stroke:" + T[k].color }, haloG);
+        var c = haloEl[k] = el("circle", { class: "rmap-halo", cx: h.x, cy: h.y, r: h.r, style: "fill:" + T[k].color + ";stroke:" + T[k].color }, haloG);
         el("title", {}, c).textContent = T[k].name + ": " + count[k] + (count[k] === 1 ? " paper" : " papers");
         c.addEventListener("click", function (ev) {
           ev.stopPropagation();
@@ -170,13 +197,18 @@
         var k = Math.min(a.theme, b.theme) + "-" + Math.max(a.theme, b.theme);
         pair[k] = (pair[k] || 0) + 1;
       });
-      Object.keys(pair).forEach(function (k) {
-        var ab = k.split("-").map(Number), h1 = L.halos[ab[0]], h2 = L.halos[ab[1]];
+      // the halos as drawn: a finger may move one for a moment (below)
+      var H0 = (L.halos || []).map(function (h) { return { x: h.x, y: h.y, r: h.r }; });
+      var bandPath = function (a, b) {
+        var h1 = H0[a], h2 = H0[b];
         var dx = h2.x - h1.x, dy = h2.y - h1.y, d = Math.sqrt(dx * dx + dy * dy) || 1, ux = dx / d, uy = dy / d;
         var x1 = h1.x + ux * h1.r, y1 = h1.y + uy * h1.r, x2 = h2.x - ux * h2.r, y2 = h2.y - uy * h2.r;
         var bend = 0.12 * (d - h1.r - h2.r), cx = (x1 + x2) / 2 - uy * bend, cy = (y1 + y2) / 2 + ux * bend;
-        el("path", { class: "rmap-band", d: "M" + x1 + "," + y1 + " Q" + cx + "," + cy + " " + x2 + "," + y2,
-                     "stroke-width": Math.min(1 + 1.1 * pair[k], 14) }, bandG);
+        return "M" + x1 + "," + y1 + " Q" + cx + "," + cy + " " + x2 + "," + y2;
+      };
+      var bands = Object.keys(pair).map(function (k) {
+        var ab = k.split("-").map(Number);
+        return { a: ab[0], b: ab[1], e: el("path", { class: "rmap-band", d: bandPath(ab[0], ab[1]), "stroke-width": Math.min(1 + 1.1 * pair[k], 14) }, bandG) };
       });
       var labels = !L.labels ? [] : T.map(function (t, k) {
         var lb = L.labels[k], lines = lb.lines || [t.name], size = lb.size || 13.5, an = lb.anchor || "middle";
@@ -198,22 +230,137 @@
                           "aria-label": p.f.t + (p.f.y ? " (" + p.f.y + ")" : "") }, nodeG);
         el("circle", { r: R, style: "fill:" + (p.f.w ? "#0d1117" : c) + ";stroke:" + c }, g);  // inline, so the host page's CSS cannot recolor it
         // hover: the title at once; the card only on a click or tap
-        g.addEventListener("mouseenter", function () {
-          if (fromTouch()) return;
-          if (pinned === null && themeOn === null && held === null) focus(i); else hoverLabel(p);
-          nudge(i);
-          others(function (q) { q.peerHover(i); });
-        });
-        g.addEventListener("mouseleave", function () {
-          if (fromTouch()) return;
-          nudge(null);
-          if (pinned === null && themeOn === null && held === null) unfocus(); else hoverG.textContent = "";
-          others(function (q) { q.peerLeave(); });
-        });
+        g.addEventListener("mouseenter", function () { if (!fromTouch() && !grip) enter(i); });
+        g.addEventListener("mouseleave", function () { if (!fromTouch() && !grip) leave(); });
         var toggle = function () { if (pinned === i) closePop(); else openPop(i); };
         g.addEventListener("click", function (ev) { ev.stopPropagation(); toggle(); });
         g.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } });
         p.g = g;
+      });
+      // touch: hold a finger on the map for a moment, then slide it; the paper nearest the finger shows as
+      // if pointed at (its title and links), and lifting the finger clears it
+      var touched = null;
+      var nearest = function (t) {
+        var m = svg.getScreenCTM(); if (!m) return null;
+        var pt = new DOMPoint(t.clientX, t.clientY).matrixTransform(m.inverse()), best = null, bd = (R * 4) * (R * 4);
+        P.forEach(function (p, j) { var dx = p.x - pt.x, dy = p.y - pt.y, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = j; } });
+        return best;
+      };
+      var scrub = function (t) {
+        var i = nearest(t);
+        if (i === touched) return;
+        if (touched !== null) leave();
+        touched = i;
+        if (i !== null) enter(i);
+      };
+      // on the map (not the timeline), a held finger on a dot picks it up and moves it, its title and links
+      // showing; on a theme circle's empty space it moves the circle with its papers and name. Both glide back
+      // home when the finger lifts. Elsewhere the finger scans, as above.
+      var grip = null;
+      var toMap = function (t) { var m = svg.getScreenCTM(); return m ? new DOMPoint(t.clientX, t.clientY).matrixTransform(m.inverse()) : null; };
+      var showTheme1 = function (k, ox, oy) {  // draw circle k, its name and its bands moved by (ox, oy)
+        var h = H0[k];
+        haloEl[k].setAttribute("cx", h.x + ox); haloEl[k].setAttribute("cy", h.y + oy);
+        if (labels[k]) labels[k].setAttribute("transform", "translate(" + ox + "," + oy + ")");
+        H0[k] = { x: h.x + ox, y: h.y + oy, r: h.r };
+        bands.forEach(function (b) { if (b.a === k || b.b === k) b.e.setAttribute("d", bandPath(b.a, b.b)); });
+        H0[k] = h;
+      };
+      var circleHome = function (g) {
+        var k = g.theme, ox = g.mx, oy = g.my;
+        P.forEach(function (q) { if (q.theme === k) { q.x -= ox; q.y -= oy; q.dx += ox; q.dy += oy; } });
+        kick();
+        var step = function () {
+          ox *= 0.86; oy *= 0.86;
+          if (Math.abs(ox) + Math.abs(oy) < 0.3) ox = oy = 0;
+          showTheme1(k, ox, oy);
+          if (ox || oy) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      };
+      var gripStart = function (t, mouse) {  // mouse: no scan when the press is not on a dot or circle
+        var pt = toMap(t); if (!pt) return;
+        grip = null;
+        if (!svg.classList.contains("rmap-time")) {
+          var i = null, bd = (R * 2.4) * (R * 2.4);
+          P.forEach(function (q, j) { var dx = q.x + q.dx - pt.x, dy = q.y + q.dy - pt.y, d = dx * dx + dy * dy; if (d < bd) { bd = d; i = j; } });
+          if (i !== null) {
+            grip = { dot: i, ox: P[i].x - pt.x, oy: P[i].y - pt.y, hx: P[i].x, hy: P[i].y };
+            enter(i);
+            return;
+          }
+          for (var k = H0.length - 1; k >= 0; k--) {
+            var h = H0[k];
+            if ((h.x - pt.x) * (h.x - pt.x) + (h.y - pt.y) * (h.y - pt.y) < h.r * h.r) {
+              grip = { theme: k, px: pt.x, py: pt.y, mx: 0, my: 0 };
+              haloEl[k].classList.add("rmap-held");
+              return;
+            }
+          }
+        }
+        if (!mouse) scrub(t);
+      };
+      var gripMove = function (t) {
+        if (!grip) return scrub(t);
+        var pt = toMap(t); if (!pt) return;
+        if (grip.dot !== undefined) {
+          var q = P[grip.dot];
+          q.x = Math.max(R, Math.min(W - R, pt.x + grip.ox)); q.y = Math.max(R, Math.min(H - R, pt.y + grip.oy));
+          nudge(grip.dot); hoverLabel(q); place();
+        } else {
+          var k = grip.theme, h = H0[k];
+          var mx = Math.max(h.r - h.x, Math.min(W - h.r - h.x, grip.mx + pt.x - grip.px)), my = Math.max(h.r - h.y, Math.min(H - h.r - h.y, grip.my + pt.y - grip.py));
+          var dx = mx - grip.mx, dy = my - grip.my;
+          grip.mx = mx; grip.my = my; grip.px = pt.x; grip.py = pt.y;
+          showTheme1(k, mx, my);
+          P.forEach(function (q) { if (q.theme === k) { q.x += dx; q.y += dy; } });
+          place();
+        }
+      };
+      var gripEnd = function () {
+        if (grip) {
+          if (grip.theme !== undefined) { haloEl[grip.theme].classList.remove("rmap-held"); circleHome(grip); }
+          else {
+            var q = P[grip.dot];
+            q.dx += q.x - grip.hx; q.dy += q.y - grip.hy; q.x = grip.hx; q.y = grip.hy;
+            leave();
+          }
+          grip = null;
+          return;
+        }
+        if (touched !== null) leave();
+        touched = null;
+      };
+      hold(svg, function () { return true; }, gripStart, gripMove, gripEnd);
+      // the mouse drags a dot or a circle too: press on it and move; a short wobble is still a click, and
+      // what was moved glides back when the button is let go
+      svg.addEventListener("pointerdown", function (e) {
+        if (e.pointerType === "touch" || e.button !== 0) return;
+        var x0 = e.clientX, y0 = e.clientY, on = false;
+        var off = function () { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+        var move = function (m) {
+          if (!on) {
+            var dx = m.clientX - x0, dy = m.clientY - y0;
+            if (dx * dx + dy * dy < 16) return;
+            gripStart({ clientX: x0, clientY: y0 }, true);
+            if (!grip) { off(); return; }
+            on = true; svg.classList.add("rmap-grabbing");
+            var sel = window.getSelection && window.getSelection(); if (sel) sel.removeAllRanges();
+          }
+          m.preventDefault();
+          gripMove(m);
+        };
+        var up = function () {
+          off();
+          if (!on) return;
+          svg.classList.remove("rmap-grabbing");
+          gripEnd();
+          // the click that ends a drag must not open a card or a theme
+          var eat = function (c) { c.stopPropagation(); c.preventDefault(); window.removeEventListener("click", eat, true); };
+          window.addEventListener("click", eat, true);
+          setTimeout(function () { window.removeEventListener("click", eat, true); }, 0);
+        };
+        window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
       });
       svg.addEventListener("click", function (ev) {
         if (touchy && fromTouch() && tapNearest(ev)) return;
@@ -269,6 +416,7 @@
         kick();
       };
       svg.addEventListener("mousemove", function (ev) {
+        if (grip) return;  // a dragged dot or circle: no drift
         var m = svg.getScreenCTM();
         if (!m) return;
         var pt = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(m.inverse());
@@ -298,6 +446,16 @@
         var w = t.getComputedTextLength ? t.getComputedTextLength() : 0;
         while (w > W - 8 && s.length > 8) { s = s.slice(0, Math.floor(s.length * (W - 8) / w) - 1); t.textContent = s + "\u2026"; w = t.getComputedTextLength(); }
         if (w) t.setAttribute("x", Math.min(Math.max(p.x, w / 2 + 4), W - w / 2 - 4));
+      };
+      var enter = function (i) {
+        if (pinned === null && themeOn === null && held === null) focus(i); else hoverLabel(P[i]);
+        nudge(i);
+        others(function (q) { q.peerHover(i); });
+      };
+      var leave = function () {
+        nudge(null);
+        if (pinned === null && themeOn === null && held === null) unfocus(); else hoverG.textContent = "";
+        others(function (q) { q.peerLeave(); });
       };
       var focus = function (i, quiet) {  // quiet: no title (the reader points at the paper in the other pane)
         var p = P[i];
@@ -352,7 +510,64 @@
         placePop(p);
       };
       pop.addEventListener("click", function (e) { e.stopPropagation(); });
+      // drag the card with the mouse to see the dots under it; it then stays where it was put, for the
+      // next paper too, until it is closed (a finger: hold it on the card first)
+      var moved = null;
+      pop.addEventListener("pointerdown", function (e) {
+        if (e.pointerType === "touch" || e.button !== 0 || e.target.closest("button")) return;
+        var x0 = e.clientX, y0 = e.clientY, l0 = pop.offsetLeft, t0 = pop.offsetTop, on = false;
+        var move = function (m) {
+          var dx = m.clientX - x0, dy = m.clientY - y0;
+          if (!on) {
+            if (dx * dx + dy * dy < 16) return;  // a short wobble is still a click
+            on = true; pop.classList.add("rmap-drag");
+            var sel = window.getSelection && window.getSelection(); if (sel) sel.removeAllRanges();
+          }
+          m.preventDefault();
+          var w = popHost.getBoundingClientRect();
+          moved = [Math.max(0, Math.min(l0 + dx, w.width - pop.offsetWidth)), Math.max(0, Math.min(t0 + dy, w.height - 30))];
+          pop.style.left = moved[0] + "px"; pop.style.top = moved[1] + "px";
+        };
+        var up = function () {
+          window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+          if (!on) return;
+          pop.classList.remove("rmap-drag");
+          // the click that ends a drag must not close the card
+          var eat = function (c) { c.stopPropagation(); window.removeEventListener("click", eat, true); };
+          window.addEventListener("click", eat, true);
+          setTimeout(function () { window.removeEventListener("click", eat, true); }, 0);
+        };
+        window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+      });
+      // no ghost copy of the card's picture or link when the mouse drags the card
+      pop.addEventListener("dragstart", function (e) { e.preventDefault(); });
+      // a finger drags the card at once, from anywhere on it; a tap on its links still works
+      var grab = null;
+      pop.addEventListener("touchstart", function (e) {
+        if (e.touches.length !== 1) { grab = null; return; }
+        var t = e.touches[0]; grab = { x: t.clientX, y: t.clientY, l: pop.offsetLeft, t: pop.offsetTop, on: false };
+      }, { passive: true });
+      pop.addEventListener("touchmove", function (e) {
+        if (!grab || e.touches.length !== 1) return;
+        e.preventDefault();  // the page never scrolls under the card
+        var t = e.touches[0], dx = t.clientX - grab.x, dy = t.clientY - grab.y;
+        if (!grab.on) { if (Math.abs(dx) + Math.abs(dy) < 6) return; grab.on = true; pop.classList.add("rmap-drag"); }
+        var w = popHost.getBoundingClientRect();
+        moved = [Math.max(0, Math.min(grab.l + dx, w.width - pop.offsetWidth)), Math.max(0, Math.min(grab.t + dy, w.height - 30))];
+        pop.style.left = moved[0] + "px"; pop.style.top = moved[1] + "px";
+      }, { passive: false });
+      pop.addEventListener("touchend", function () {
+        if (grab && grab.on) {
+          pop.classList.remove("rmap-drag");
+          // the tap a browser may send when the finger lifts must not follow a link or close the card
+          var eat = function (c) { c.stopPropagation(); c.preventDefault(); };
+          window.addEventListener("click", eat, true);
+          setTimeout(function () { window.removeEventListener("click", eat, true); }, 500);
+        }
+        grab = null;
+      });
       var placePop = function (p) {
+        if (moved) { pop.style.left = moved[0] + "px"; pop.style.top = moved[1] + "px"; return; }
         var r = svg.getBoundingClientRect(), w = popHost.getBoundingClientRect(), k = r.width / W;
         var x = r.left - w.left + (p.x + p.dx) * k, y = r.top - w.top + (p.y + p.dy) * k, pw = pop.offsetWidth, ph = pop.offsetHeight, gap = R * k + 14;
         // beside the dot if a side has room; otherwise above or below it
@@ -368,7 +583,7 @@
       };
       var closePop = function () {
         var was = pinned;
-        pinned = null; pop.hidden = true; unfocus();
+        pinned = null; pop.hidden = true; moved = null; unfocus();
         if (was !== null) others(function (q) { q.peerUnpin(); });
       };
 
