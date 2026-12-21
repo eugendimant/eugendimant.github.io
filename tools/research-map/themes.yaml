@@ -20,6 +20,6 @@ themes:
     papers: [p1, p5, p6, p9, p13, p15, p27, p32, p33, p45, p53]
   - name: "Meta-science & Replication"
     color: "#f778ba"
-    papers: [p18, p39, p44]
+    papers: [p62, p18, p39, p44]
 
 ignore_words: ["across", "analysis", "approach", "approaches", "causal", "chapter", "choices", "choose", "concerns", "conduct", "conducted", "consequences", "data", "decades", "demonstrate", "design", "designing", "economic", "effect", "effects", "estimate", "estimates", "evidence", "examine", "experiment", "experimental", "experiments", "findings", "framework", "heterogeneity", "highlight", "highlights", "identifies", "identify", "implications", "importance", "important", "individual", "inform", "informs", "insights", "investigate", "key", "large", "lasting", "later", "method", "methods", "new", "open", "outcomes", "paper", "participants", "people", "practices", "primarily", "protect", "provide", "provides", "quality", "questions", "results", "reveal", "revealed", "reveals", "review", "show", "shows", "significant", "strategies", "studies", "study", "suggest", "suggests", "test", "tests", "theories", "tools", "understanding", "use", "using", "versus", "whether"]
