@@ -33,6 +33,16 @@ papers:
     site: "#paper-60"
     abstract: "Is polarized political language mostly \"cheap talk,\" or does it reveal who will impose real costs on political opponents? Across 15 pre-registered experimental variations (N≈8,600), participants wrote about their feelings toward Donald Trump and then made incentivized decisions with partners whose partisan identity was revealed. I score the writing with a custom dictionary and structured LLM annotations, aggregated into a composite of expressive polarization that captures the intensity and hostility of partisan attitudes rather than their direction. The composite has no direct effect on behavior but sharply moderates the outgroup penalty: in strategic cooperation, hostility predicts lower contributions (roughly 70% attributable to pessimistic beliefs about the outgroup, consistent with statistical discrimination), while in non-strategic allocation a distinct language dimension predicts the penalty (consistent with taste-based discrimination). The moderation is target-specific—it disappears under apolitical group identities and reverses when the political target changes."
 
+  - key: p62
+    title: "Is This the B.E.S.T. We Can Do? Predicting Experimental Results from Small Pilots and Past Evidence"
+    authors: ["Eugen Dimant"]
+    year: 2026
+    status: working
+    venue: "Work in Progress"
+    url: "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7850261"
+    site: "#paper-62"
+    abstract: "How much can researchers learn from a small pilot experiment about what their main study will find? Because pilots tend to be small, their estimates are noisy. I developed the freely available Behavioral Experiment Simulation Tool (B.E.S.T.), which draws on past experiments to forecast what a later study will find. I calibrate it on 150 experimental papers from 15 leading journals. I then test its forecasts on a separate set of 872 studies in three ways: predicting later studies from earlier ones, predicting replications from original findings, and predicting held-out results from small synthetic pilots. In each test, B.E.S.T. predicts the final result more accurately than the earlier result alone, cutting prediction error by 12 to 15 percent. Tested against the current generation of large language models that received the same distribution of past effects, B.E.S.T. matches their accuracy, and its forecasts are transparent, exactly reproducible and unaffected by model updates. Researchers and instructors can use the tool to test analysis plans, generate synthetic data and simulate open-ended responses with large language models before collecting any real human data."
+
   - key: p61
     title: "Blue Lies"
     authors: ["Eugen Dimant", "G. Charness", "D. Grieco"]
