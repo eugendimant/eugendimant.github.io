@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="thv" content="thv-go-1">
+<title>Join the class</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html{color-scheme:dark;background:#000}
+body{min-height:100vh;min-height:100svh;display:grid;grid-template-rows:1fr auto;background:#000;color:#fff;font:400 18px/1.45 Arial,Helvetica,sans-serif;padding:0 24px}
+main{align-self:center;width:min(100%,900px);margin:0 auto;padding:32px 0}
+label{display:block;font-size:clamp(27px,5vw,58px);font-weight:700;line-height:1.2;margin-bottom:24px;text-wrap:balance}
+.row{display:flex;gap:14px}
+input{flex:1;min-width:0;height:clamp(84px,11vw,128px);border:2px solid #e8b23a;border-radius:0;background:#000;color:#fff;font:700 clamp(40px,8vw,84px)/1 Arial,Helvetica,sans-serif;letter-spacing:.24em;text-align:center;text-indent:.24em;text-transform:uppercase}
+input:focus{outline:3px solid #e8b23a;outline-offset:3px}
+button{height:clamp(84px,11vw,128px);padding:0 clamp(28px,4vw,56px);border:0;border-radius:0;background:#e8b23a;color:#000;font:700 clamp(22px,2.6vw,32px)/1 Arial,Helvetica,sans-serif;cursor:pointer}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+p[role=status]{min-height:68px;margin-top:24px;font-size:clamp(20px,2.2vw,26px);text-wrap:balance}
+footer{width:min(100%,900px);margin:0 auto;padding:20px 0;font-size:15px;color:#b8b8b8;display:flex;gap:22px;flex-wrap:wrap}
+footer a{color:#b8b8b8}
+@media(max-width:520px){.row{flex-direction:column}input{flex:none;width:100%}button{height:64px}}
+</style>
+</head>
+<body>
+<main>
+<form id="f" novalidate>
+<label for="c">Type the code on the screen</label>
+<div class="row"><input id="c" name="code" maxlength="5" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" autofocus><button id="b">Join</button></div>
+</form>
+<p id="s" role="status"></p>
+</main>
+<footer><a href="https://eugendimant.github.io/">Eugen Dimant</a><a href="mailto:edimant@sas.upenn.edu">edimant@sas.upenn.edu</a></footer>
+<script>
+// Finds today's address of the class. The launcher left it on the board, sealed with keys made from the code (shortlink.py in the-human-variable).
+const BOARD = 'https://ntfy.sh/', MARK = 'thv-go-1', HOST = /^[a-z0-9-]+\.trycloudflare\.com$/;
+const C = document.getElementById('c'), S = document.getElementById('s'), enc = new TextEncoder(), wait = ms => new Promise(r => setTimeout(r, ms));
+const say = t => { S.textContent = t };
+let run = 0;
+async function keys(code) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveBits']);
+  const k = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(MARK), iterations: 100000 }, base, 768));
+  const key = b => crypto.subtle.importKey('raw', b, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return { topic: 'thv' + [...k.slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join(''), enc: await key(k.slice(32, 64)), mac: await key(k.slice(64)) };
+}
+const sign = async (key, data) => new Uint8Array(await crypto.subtle.sign('HMAC', key, data));
+async function unseal(k, text) {
+  let raw; try { raw = Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) } catch { return [] }
+  if (raw.length < 33) return [];
+  const want = await sign(k.mac, raw.slice(16)); if (raw.slice(0, 16).some((b, i) => b !== want[i])) return [];
+  const nonce = raw.slice(16, 32), body = raw.slice(32);
+  for (let i = 0; i * 32 < body.length; i++) { const pad = await sign(k.enc, new Uint8Array([...nonce, i])); for (let j = 0; j < 32 && i * 32 + j < body.length; j++) body[i * 32 + j] ^= pad[j] }
+  return new TextDecoder().decode(body).split(' ').filter(h => HOST.test(h));
+}
+async function find(k) {   // the newest message made with this code
+  const r = await fetch(BOARD + k.topic + '/json?poll=1&since=12h', { cache: 'no-store', signal: AbortSignal.timeout(8000) }); if (!r.ok) throw Error(r.status);
+  for (const line of (await r.text()).trim().split('\n').reverse()) { let m; try { m = JSON.parse(line).message } catch { continue } const got = m ? await unseal(k, m) : []; if (got.length) return got }
+  return [];
+}
+const alive = h => fetch('https://' + h + '/api/health', { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(6000) }).then(() => h);
+async function join() {
+  const code = C.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (code.length !== 5) { say('The code has five letters or numbers.'); C.focus(); return }
+  const me = ++run; say('Opening the class …');
+  let k, none = 0; try { k = await keys(code) } catch { say('This browser is too old. Scan the picture on the screen with your phone.'); return }
+  for (let i = 0; i < 6; i++) {
+    if (me !== run) return;
+    try {
+      const hosts = await find(k); if (me !== run) return;
+      if (hosts.length) { const h = await Promise.any(hosts.map(alive)).catch(() => hosts[0]); if (me === run) location.replace('https://' + h + '/?room=' + code + '&edition=cambridge'); return }
+      if (++none === 2) { say('No class has this code. Check it on the screen.'); C.select(); return }
+    } catch { }
+    await wait(700 + 1300 * i * Math.random() + 500 * i);   // a full room asks at the same moment: everyone waits a little longer each time, and not equally long
+  }
+  if (me === run) say('This network blocks the way in. Scan the picture on the screen with your phone.');
+}
+C.oninput = () => { run++; say(''); C.value = C.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (C.value.length === 5) join() };
+document.getElementById('f').onsubmit = e => { e.preventDefault(); join() };
+const given = () => { const c = location.hash.slice(1).toUpperCase(); if (/^[A-Z0-9]{5}$/.test(c)) { C.value = c; join() } };
+addEventListener('hashchange', given); addEventListener('pageshow', e => { if (e.persisted) { run++; say('') } }); given();
+</script>
+</body>
+</html>
